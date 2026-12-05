@@ -1,0 +1,11 @@
+# Sensitive files and build artifacts
+.env
+__pycache__/
+*.pyc
+*.tmp
+# IDE / editor metadata
+.vscode/
+.idea/
+# OS files
+.DS_Store
+Thumbs.db
