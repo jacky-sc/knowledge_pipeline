@@ -21,13 +21,19 @@ def normalize_conversation(conv_data: dict) -> Conversation:
     return Conversation(id=conv_id, title=title, messages=messages)
 
 def dedup_messages(conv: Conversation) -> Conversation:
-    """Drop exact duplicate messages (same content), keeping the first occurrence."""
-    seen = set()
+    """Drop consecutive duplicate messages (same role + content), keeping the first.
+
+    Only *adjacent* duplicates are collapsed: identical text at different
+    points in the conversation (or from a different role) is legitimate
+    content and must survive.
+    """
     unique_messages = []
+    prev_key = None
     for m in conv.messages:
-        if m.content in seen:
+        key = (m.role, m.content)
+        if key == prev_key:
             continue
-        seen.add(m.content)
         unique_messages.append(m)
+        prev_key = key
 
     return conv.model_copy(update={"messages": unique_messages})

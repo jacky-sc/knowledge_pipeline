@@ -64,6 +64,32 @@ class TestTakeoutExporter(unittest.TestCase):
         self.assertIsNone(prompt)
         self.assertEqual(resp, "Just a response")
 
+    def test_extract_prompt_response_prompt_only(self):
+        prompt, resp = extract_prompt_response("Your prompt: Only a question?")
+        self.assertEqual(prompt, "Only a question?")
+        self.assertIsNone(resp)
+
+    def test_extract_prompt_response_no_markers(self):
+        prompt, resp = extract_prompt_response("Just some raw text")
+        self.assertIsNone(prompt)
+        self.assertEqual(resp, "Just some raw text")
+
+    def test_extract_prompt_response_unicode_escapes_and_br(self):
+        # Takeout stores literal \uXXXX escapes and <br> tags in the HTML payload.
+        html = r"Your prompt: line one \u003cbr\u003eline two Search's response: ok"
+        prompt, resp = extract_prompt_response(html)
+        self.assertEqual(prompt, "line one\nline two")
+        self.assertEqual(resp, "ok")
+
+    def test_group_sessions_gap_boundary(self):
+        t1 = datetime(2023, 1, 1, 10, 0, tzinfo=timezone.utc)
+        t2 = t1 + timedelta(minutes=15)               # exactly at the gap -> same session
+        t3 = t2 + timedelta(minutes=15, seconds=1)    # just past the gap -> new session
+        usable = [(t1, "h1", {}), (t2, "h2", {}), (t3, "h3", {})]
+
+        sessions = self.exporter._group_sessions(usable)
+        self.assertEqual([len(s) for s in sessions], [2, 1])
+
     def test_no_duplicate_files_when_session_grows(self):
         turns = [
             ("2023-01-01T10:00:00Z", "Your prompt: Hi! Search's response: Hello!"),

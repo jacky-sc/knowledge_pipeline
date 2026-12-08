@@ -1,3 +1,4 @@
+import sys
 import json
 from datetime import datetime, timezone
 from pathlib import Path
@@ -23,30 +24,38 @@ class LumoExporter:
         sidecars = sidecar_index(self.meta_dir)
         processed = 0
         skipped = 0
+        failed = 0
         for path in sorted(self.input_dir.glob("*.json")):
-            with open(path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            session_id = data.get("id") or data.get("conversation_id")
-            if not session_id:
+            try:
+                with open(path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                session_id = data.get("id") or data.get("conversation_id")
+                if not session_id:
+                    continue
+                session_id = str(session_id)
+                existing = sidecars.get(session_id)
+                if not full_mode and existing:
+                    skipped += 1
+                    continue
+                messages = self._extract_messages(data)
+                if not messages:
+                    continue
+                title = data.get("title") or self._derive_title(messages)
+                date_prefix = self._derive_date(data, messages)
+                slug = slugify(title)
+                basename = existing or unique_basename(self.output_dir, date_prefix, slug)
+                md_path = self.output_dir / f"{basename}.md"
+                jsonl_path = self.meta_dir / f"{basename}.jsonl"
+                md_lines = self._build_markdown(data, title, messages)
+                atomic_write(md_path, "\n".join(md_lines))
+                self._write_jsonl(jsonl_path, data, messages)
+                processed += 1
+            except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError) as e:
+                print(f"warning: skipping {path}: {e!r}", file=sys.stderr)
+                failed += 1
                 continue
-            session_id = str(session_id)
-            existing = sidecars.get(session_id)
-            if not full_mode and existing:
-                skipped += 1
-                continue
-            messages = self._extract_messages(data)
-            if not messages:
-                continue
-            title = data.get("title") or self._derive_title(messages)
-            date_prefix = self._derive_date(data, messages)
-            slug = slugify(title)
-            basename = existing or unique_basename(self.output_dir, date_prefix, slug)
-            md_path = self.output_dir / f"{basename}.md"
-            jsonl_path = self.meta_dir / f"{basename}.jsonl"
-            md_lines = self._build_markdown(data, title, messages)
-            atomic_write(md_path, "\n".join(md_lines))
-            self._write_jsonl(jsonl_path, data, messages)
-            processed += 1
+        if failed:
+            print(f"warning: {failed} file(s) skipped due to errors", file=sys.stderr)
         return processed, skipped
 
     def _extract_messages(self, data: dict) -> list[dict]:

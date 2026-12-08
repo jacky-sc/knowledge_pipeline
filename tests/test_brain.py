@@ -16,18 +16,21 @@ RAW_CONV = {
     ],
 }
 
-def test_dedup_messages_removes_exact_duplicates():
+def test_dedup_messages_removes_only_consecutive_duplicates():
     conv = normalize_conversation({
         "id": "c",
         "title": "t",
         "messages": [
             {"id": "m1", "role": "user", "content": "same"},
-            {"id": "m2", "role": "assistant", "content": "same"},
-            {"id": "m3", "role": "user", "content": "different"},
+            {"id": "m2", "role": "user", "content": "same"},       # adjacent duplicate artifact
+            {"id": "m3", "role": "assistant", "content": "same"},   # same text, different role -> keep
+            {"id": "m4", "role": "user", "content": "different"},
+            {"id": "m5", "role": "user", "content": "different"},   # adjacent duplicate artifact
+            {"id": "m6", "role": "user", "content": "same"},        # repeated later, not adjacent -> keep
         ],
     })
     deduped = dedup_messages(conv)
-    assert [m.id for m in deduped.messages] == ["m1", "m3"]
+    assert [m.id for m in deduped.messages] == ["m1", "m3", "m4", "m6"]
 
 def test_pipeline_zero_token(tmp_path):
     client = LLMClient(mock_mode=True, cache_path=str(tmp_path / "cache.db"))

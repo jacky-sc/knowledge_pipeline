@@ -1,3 +1,4 @@
+import sys
 import json
 from datetime import datetime, timezone
 from pathlib import Path
@@ -36,6 +37,7 @@ class ClineExporter:
         sidecars = sidecar_index(self.meta_dir)
         processed = 0
         skipped = 0
+        failed = 0
         for meta_path in sorted(self.input_dir.rglob("*.json")):
             if meta_path.name.endswith(".messages.json"):
                 continue
@@ -47,23 +49,30 @@ class ClineExporter:
             if not full_mode and existing:
                 skipped += 1
                 continue
-            with open(meta_path, "r", encoding="utf-8") as f:
-                meta = json.load(f)
-            with open(messages_path, "r", encoding="utf-8") as f:
-                msg_data = json.load(f)
-            messages = msg_data.get("messages", [])
-            if not messages:
+            try:
+                with open(meta_path, "r", encoding="utf-8") as f:
+                    meta = json.load(f)
+                with open(messages_path, "r", encoding="utf-8") as f:
+                    msg_data = json.load(f)
+                messages = msg_data.get("messages", [])
+                if not messages:
+                    continue
+                title = self._derive_title(meta, messages)
+                date_prefix = self._derive_date(meta, messages)
+                slug = slugify(title)
+                basename = existing or unique_basename(self.output_dir, date_prefix, slug)
+                md_path = self.output_dir / f"{basename}.md"
+                jsonl_path = self.meta_dir / f"{basename}.jsonl"
+                md_lines = self._build_markdown(meta, title, messages, session_id)
+                atomic_write(md_path, "\n".join(md_lines))
+                self._write_jsonl(jsonl_path, session_id, messages)
+                processed += 1
+            except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError) as e:
+                print(f"warning: skipping {meta_path}: {e!r}", file=sys.stderr)
+                failed += 1
                 continue
-            title = self._derive_title(meta, messages)
-            date_prefix = self._derive_date(meta, messages)
-            slug = slugify(title)
-            basename = existing or unique_basename(self.output_dir, date_prefix, slug)
-            md_path = self.output_dir / f"{basename}.md"
-            jsonl_path = self.meta_dir / f"{basename}.jsonl"
-            md_lines = self._build_markdown(meta, title, messages, session_id)
-            atomic_write(md_path, "\n".join(md_lines))
-            self._write_jsonl(jsonl_path, session_id, messages)
-            processed += 1
+        if failed:
+            print(f"warning: {failed} session(s) skipped due to errors", file=sys.stderr)
         return processed, skipped
 
     def _build_markdown(self, meta: dict, title: str, messages: list[dict], session_id: str) -> list[str]:

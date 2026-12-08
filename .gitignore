@@ -16,6 +16,8 @@ Thumbs.db
 build/
 dist/
 .brain_cache.db
+brain_facts.db
+brain_events.jsonl
 test_cache.db
 test_events.jsonl
 

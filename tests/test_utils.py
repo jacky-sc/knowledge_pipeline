@@ -35,6 +35,27 @@ class TestUtils(unittest.TestCase):
         self.assertEqual(blocks[1]['lang'], None)
         self.assertEqual(blocks[1]['content'], "\nplain text\n")
 
+    def test_extract_code_blocks_inline_backticks_in_body(self):
+        # A literal ``` inside the code (not at line start) must not close the block.
+        text = 'Intro\n```js\nconst s = "```";\nconsole.log(s);\n```\nDone'
+        cleaned, blocks = extract_code_blocks(text)
+        self.assertEqual(cleaned, "Intro\n[code block]\nDone")
+        self.assertEqual(len(blocks), 1)
+        self.assertEqual(blocks[0]['lang'], 'js')
+        self.assertEqual(blocks[0]['content'], '\nconst s = "```";\nconsole.log(s);\n')
+
+    def test_extract_code_blocks_inline_opening_fence(self):
+        text = "Here is code:\n```python\nprint('hi')\n```\nAnd more: ```\nplain text\n```"
+        cleaned, blocks = extract_code_blocks(text)
+        self.assertEqual(cleaned, "Here is code:\n[code block]\nAnd more: [code block]")
+        self.assertEqual(len(blocks), 2)
+
+    def test_extract_code_blocks_unclosed_fence_left_untouched(self):
+        text = "Intro\n```python\nnever closed"
+        cleaned, blocks = extract_code_blocks(text)
+        self.assertEqual(cleaned, text)
+        self.assertEqual(blocks, [])
+
     def test_yaml_quote(self):
         self.assertEqual(yaml_quote("plain title"), '"plain title"')
         self.assertEqual(yaml_quote('has: colon'), '"has: colon"')

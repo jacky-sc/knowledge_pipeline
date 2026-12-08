@@ -35,7 +35,14 @@ def extract_code_blocks(text: str) -> tuple[str, list[dict]]:
         blocks.append({"lang": lang, "content": "\n" + body})
         return "[code block]"
 
-    cleaned = re.sub(r"```(.*?)\n(.*?)```", replacer, text, flags=re.DOTALL)
+    # The closing fence must sit at the start of its own line, so a literal
+    # ``` inside the code body (e.g. x = "```") cannot terminate the block.
+    cleaned = re.sub(
+        r"```([^\n]*)\n(.*?)^```[ \t]*$",
+        replacer,
+        text,
+        flags=re.DOTALL | re.MULTILINE,
+    )
     return cleaned, blocks
 
 def atomic_write(path: Path, content: str) -> None:
