@@ -1,10 +1,15 @@
 import sqlite3
 import json
-import re
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional
-from utils import slugify, normalize_text, extract_code_blocks, atomic_write, collect_existing_session_ids, unique_basename
+from ..canonical import sidecar_index, unique_basename
+from ..shared import (
+    slugify,
+    normalize_text,
+    extract_code_blocks,
+    atomic_write,
+    yaml_quote,
+)
 
 class HermesExporter:
     def __init__(self, db_path: Path, output_dir: Path):
@@ -22,19 +27,18 @@ class HermesExporter:
         conn.row_factory = sqlite3.Row
         cursor = conn.cursor()
 
-        cursor.execute("SELECT * FROM sessions ORDER BY started_at ASC")
+        cursor.execute("SELECT id, started_at, ended_at FROM sessions ORDER BY started_at ASC")
         sessions = cursor.fetchall()
 
-        existing_ids = set()
-        if not full_mode:
-            existing_ids = collect_existing_session_ids(self.meta_dir)
+        sidecars = sidecar_index(self.meta_dir)
 
         processed = 0
         skipped = 0
 
         for session in sessions:
-            session_id = session["id"]
-            if not full_mode and session_id in existing_ids:
+            session_id = str(session["id"])
+            existing = sidecars.get(session_id)
+            if not full_mode and existing:
                 skipped += 1
                 continue
 
@@ -49,12 +53,12 @@ class HermesExporter:
             title_text = first_msg["content"] if first_msg else "untitled"
             slug = slugify(title_text)
 
-            basename = unique_basename(self.output_dir, date_prefix, slug)
+            basename = existing or unique_basename(self.output_dir, date_prefix, slug)
             md_path = self.output_dir / f"{basename}.md"
             jsonl_path = self.meta_dir / f"{basename}.jsonl"
 
             cursor.execute(
-                "SELECT * FROM messages WHERE session_id = ? ORDER BY timestamp ASC",
+                "SELECT id, session_id, role, content, timestamp, tool_calls FROM messages WHERE session_id = ? ORDER BY timestamp ASC",
                 (session_id,),
             )
             messages = cursor.fetchall()
@@ -75,8 +79,8 @@ class HermesExporter:
         ended_at = session["ended_at"]
         lines = [
             "---",
-            f"title: {self._derive_title(messages)[:60]}",
-            f"id: {session['id']}",
+            f"title: {yaml_quote(self._derive_title(messages)[:60])}",
+            f"id: {yaml_quote(str(session['id']))}",
             "source: hermes",
             f"created: {self._ts_iso(started_at)}",
             f"ended: {self._ts_iso(ended_at) if ended_at else 'null'}",
@@ -130,7 +134,7 @@ class HermesExporter:
 
 def main():
     import argparse
-    import config
+    from .. import config
     parser = argparse.ArgumentParser(description="Hermes -> canonical archive exporter")
     parser.add_argument("--full", action="store_true", help="Force backfill all sessions")
     parser.add_argument("--db", type=Path, default=config.HERMES["db_path"], help="Path to Hermes state.db")

@@ -1,37 +1,26 @@
-import os
 import sys
+import argparse
 from pathlib import Path
 
-# This block ensures that the 'src' directory is in the python path
-# regardless of how the script is launched (e.g., via IDE 'Play' button).
-current_file = Path(__file__).resolve()
-src_path = current_file.parent
-if str(src_path) not in sys.path:
-    sys.path.insert(0, str(src_path))
-
-import argparse
-
-# Import from the flattened layout
-import config
-from hermes_exporter import HermesExporter
-from lumo_exporter import LumoExporter
-from cline_exporter import ClineExporter
-from takeout_exporter import TakeoutExporter
+from . import config
+from .sources.hermes import HermesExporter
+from .sources.lumo import LumoExporter
+from .sources.cline import ClineExporter
+from .sources.takeout import TakeoutExporter
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Unified Chat-Archive Pipeline. Run exporters to canonicalize chat data."
     )
-    # source is now optional; if omitted, it defaults to 'all'
     parser.add_argument(
-        "source", 
-        nargs="?", 
-        choices=["hermes", "lumo", "cline", "takeout", "all"], 
+        "source",
+        nargs="?",
+        choices=["hermes", "lumo", "cline", "takeout", "all"],
         default="all",
         help="Source to export (default: all)"
     )
-    
+
     parser.add_argument("--full", action="store_true", help="Force full backfill for all active exporters")
     parser.add_argument("--out", type=Path, help="Override output directory for the specific exporter")
     parser.add_argument("--db", type=Path, help="Override DB path for Hermes")

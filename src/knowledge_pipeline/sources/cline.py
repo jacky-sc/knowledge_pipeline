@@ -1,9 +1,15 @@
 import json
-import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
-from utils import slugify, normalize_text, extract_code_blocks, atomic_write, collect_existing_session_ids, unique_basename
+from ..canonical import sidecar_index, unique_basename
+from ..shared import (
+    slugify,
+    normalize_text,
+    extract_code_blocks,
+    atomic_write,
+    yaml_quote,
+)
 
 def parse_ts(ts: int | str | None) -> Optional[float]:
     """Parse timestamps in ms or ISO format."""
@@ -27,9 +33,7 @@ class ClineExporter:
         self.meta_dir.mkdir(parents=True, exist_ok=True)
 
     def run(self, full_mode: bool = False) -> tuple[int, int]:
-        existing_ids = set()
-        if not full_mode:
-            existing_ids = collect_existing_session_ids(self.meta_dir)
+        sidecars = sidecar_index(self.meta_dir)
         processed = 0
         skipped = 0
         for meta_path in sorted(self.input_dir.rglob("*.json")):
@@ -39,7 +43,8 @@ class ClineExporter:
             messages_path = meta_path.with_suffix(".messages.json")
             if not messages_path.exists():
                 continue
-            if not full_mode and session_id in existing_ids:
+            existing = sidecars.get(session_id)
+            if not full_mode and existing:
                 skipped += 1
                 continue
             with open(meta_path, "r", encoding="utf-8") as f:
@@ -52,22 +57,22 @@ class ClineExporter:
             title = self._derive_title(meta, messages)
             date_prefix = self._derive_date(meta, messages)
             slug = slugify(title)
-            basename = unique_basename(self.output_dir, date_prefix, slug)
+            basename = existing or unique_basename(self.output_dir, date_prefix, slug)
             md_path = self.output_dir / f"{basename}.md"
             jsonl_path = self.meta_dir / f"{basename}.jsonl"
-            md_lines = self._build_markdown(meta, title, messages)
+            md_lines = self._build_markdown(meta, title, messages, session_id)
             atomic_write(md_path, "\n".join(md_lines))
             self._write_jsonl(jsonl_path, session_id, messages)
             processed += 1
         return processed, skipped
 
-    def _build_markdown(self, meta: dict, title: str, messages: list[dict]) -> list[str]:
+    def _build_markdown(self, meta: dict, title: str, messages: list[dict], session_id: str) -> list[str]:
         started_at = parse_ts(meta.get("started_at"))
         ended_at = parse_ts(meta.get("ended_at"))
         lines = [
             "---",
-            f"title: {title[:60]}",
-            f"id: {meta.get('session_id')}",
+            f"title: {yaml_quote(title[:60])}",
+            f"id: {yaml_quote(str(meta.get('session_id') or session_id))}",
             "source: cline",
             f"created: {self._ts_iso(started_at) if started_at else 'null'}",
             f"ended: {self._ts_iso(ended_at) if ended_at else 'null'}",
@@ -144,7 +149,7 @@ class ClineExporter:
 
 def main():
     import argparse
-    import config
+    from .. import config
     parser = argparse.ArgumentParser(description="Cline -> canonical archive exporter")
     parser.add_argument("--full", action="store_true", help="Force backfill all sessions")
     parser.add_argument("--in", dest="input_dir", type=Path, default=config.CLINE["in_dir"], help="Directory containing Cline session folders")

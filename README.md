@@ -1,120 +1,118 @@
-# Knowledge Pipeline: Documentation
+# Knowledge Pipeline
 
-A high-performance system for ingesting AI conversations from multiple sources, standardizing them into a canonical archive, and preparing them for distillation into a Second Brain (Obsidian).
+Two cooperating tools live in this repo:
 
-## Quick Start
+1. **Ingestion / canonical archive** — load AI conversations from sources and
+   write immutable Markdown + JSONL sidecars.
+2. **Memory** — experimental temporal fact extraction with a SQLite fact store.
+   Not wired into ingestion end-to-end yet.
 
-### 1. Run the Full Ingest
-To archive all your conversations from all supported sources into the canonical format:
+The design goal: raw source material is never modified, canonical files are
+write-once, and anything derived can be regenerated.
+
+## Install
 
 ```bash
-# From the project root (or any subdirectory, as long as `src/` is on PYTHONPATH)
-cd ~/Projects/knowledge_pipeline/src
-
-# Run each source via the unified CLI (`main.py`)
-python3 main.py hermes --full
-python3 main.py lumo --full
-python3 main.py cline --full
-python3 main.py takeout --full
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -e ".[dev]"
 ```
 
-### 2. Incremental Sync
-To run a daily/hourly sync (only processes new chats):
+This installs the `knowledge-pipeline` command. Python 3.10+ required.
+Dependencies: `pydantic`, `httpx`, `python-dotenv`.
+
+## Quick start
+
 ```bash
-python3 main.py hermes
-python3 main.py lumo
-python3 main.py cline
-python3 main.py takeout
+knowledge-pipeline
+knowledge-pipeline hermes --full
+knowledge-pipeline takeout --gap 30
 ```
 
----
+Optional `.env` (git-ignored):
 
-## System Architecture
+```
+OLLAMA_API_KEY=...
+OLLAMA_BASE_URL=https://your-ollama-cloud-host/api/chat
+OLLAMA_TIMEOUT=120
+```
 
-The pipeline follows a Three-Tier Data Model to ensure that raw data is never lost and the "truth" is immutable.
+Data defaults to `~/Data/chats/` (`raw/` inputs, archive under
+`canonical/<source>/`). Override with `--out` / `--in` / `--db`.
 
-### Tier 1: Raw (The Sources)
-- Location: ~/Data/chats/raw/ (and source app folders).
-- Rule: Read-only. The pipeline never modifies these files.
-- Sources: Hermes SQLite DB, Lumo JSONs, Cline Session folders, Google Takeout JSONs.
+## Archive layout
 
-### Tier 2: Canonical (The Frozen Truth)
-- Location: ~/Data/chats/canonical/<source>/
-- Format: Every session consists of a pair:
-    1.  YYYYMMDD_slug.md: A clean, human-readable transcript.
-    2.  meta/YYYYMMDD_slug.jsonl: A machine-readable sidecar containing all source metadata.
-- Rule: Immutable. Once written, these files are not changed.
-- **Exception:** Takeout sessions are synthesized from turn-groups. If a session grows (new turns appear within the time gap window), the corresponding .md and .jsonl pair will be regenerated to reflect the full conversation.
+- Raw: `~/Data/chats/raw/...` — never modified
+- Canonical: `canonical/<source>/YYYYMMDD_slug.md` + `canonical/<source>/meta/...jsonl`
+- Derived: reserved for `derived/` output from the brain; not produced yet
 
-### Tier 3: Derived (The Insights)
-- Location: ~/Data/chats/logs/ and ~/Data/chats/derived/
-- Content: Clusters, theme reports, and consensus facts.
-- Rule: Disposable. Must be 100% regenerable from the Canonical tier.
+Markdown uses YAML-quoted frontmatter. Turns use `## <role> · <ISO-timestamp>`.
+Collisions get `_N`. Writes are atomic.
 
----
+Incremental behavior is sidecar-based. Sessions already present are skipped on
+re-runs. Takeout re-exports a session only when its turn count exceeds the
+archived count.
 
-## Technical Specification
+## Memory
 
-### The "Canonical" File Format
-To ensure consistency across different AI apps, every exporter must output the following:
+`knowledge_pipeline.memory` extracts facts from conversations and stores them in
+SQLite.
 
-#### Markdown (.md)
-- Frontmatter: Contains title, id, source, created, ended, and message_count.
-- Structure: Turns are denoted by ## <role> . <ISO-timestamp>.
-- Noise Reduction: 
-    - Tool results are stripped.
-    - Assistant tool-call requests are stripped (unless they contain actual text).
-    - Large code blocks are replaced with [code block] markers.
+Current pieces:
+- `memory/extract.py` — prompt + JSON extraction; labels source messages so
+  the LLM can cite exact `message_id`s.
+- `memory/verify.py` — deterministic check that the quoted text exists in the
+  cited message.
+- `memory/factstore.py` — SQLite-backed store with `observed_at`, `valid_from`,
+  `valid_until`, `superseded_by`, `status`.
+- `memory/store.py` — legacy JSONL event log, still useful as an audit trail.
+- `memory/llm.py` — Ollama-compatible client with response caching; supports
+  `OLLAMA_API_KEY` / `OLLAMA_BASE_URL` / `OLLAMA_TIMEOUT` from `.env`.
 
-#### Sidecar (.jsonl)
-- Structure: One JSON object per message.
-- Contents: Full raw content, code_blocks array, and all original source-specific metadata (e.g., token_count for Hermes).
+Not implemented yet:
+- archive-to-brain pipeline
+- contradiction detection / supersession
+- markdown digest output
+- any UI or review surface
 
----
+Memory output is a queryable fact table, not notes. Example schema:
 
-## Command Line Interface (CLI)
+```sql
+SELECT text, observed_at, valid_from, valid_until, status
+FROM facts
+WHERE status = 'active'
+ORDER BY observed_at DESC;
+```
 
-The system uses a unified entry point: `main.py`.
+## Development
 
-### Usage
 ```bash
-python3 main.py <source> [options]
+python -m pytest
 ```
 
-### Sources
-- hermes: Ingests from the `.hermes/state.db` SQLite database.
-- lumo: Ingests from Lumo JSON exports.
-- cline: Ingests from Cline session folders.
-- takeout: Ingests from Google Takeout `MyActivity.json` (AI Mode only).
+Layout:
 
-### Global Flags
-| Flag | Description | Default |
-|---|---|---|
-| --full | Force a full backfill. Overwrites existing canonical files. | False |
-| --out <path> | Override the canonical output directory. | ~/Data/chats/canonical/<source> |
-
-### Source-Specific Flags
-- Takeout:
-    - --gap <minutes>: Time threshold to group individual turns into a single session. Default: 15.0.
-- Hermes:
-    - --db <path>: Path to the state.db. Default: ~/.hermes/state.db.
-
----
-
-## Maintenance & Troubleshooting
-
-### Collision Handling
-If two chats on the same day have the same title, the system automatically appends a counter (e.g., 20261130_my-chat.md and 20261130_my-chat_1.md) to prevent data loss.
-
-### Atomic Writes
-The pipeline uses a "write-then-rename" strategy. Files are written to a .tmp extension first. This ensures that if a process is killed mid-run, you are not left with half-written, corrupted files.
-
-### Incremental Logic
-
-### Running Tests
-To verify the pipeline logic, run the test suite from the project root:
-```bash
-python3 -m unittest discover tests
+```
+src/knowledge_pipeline/
+  __init__.py           # package exports + __version__
+  cli.py                # CLI entry point (`knowledge-pipeline` command)
+  config.py             # default paths
+  shared.py             # shared helpers
+  canonical.py          # sidecar index; makes re-runs idempotent
+  sources/              # one exporter per source
+    hermes.py
+    lumo.py
+    cline.py
+    takeout.py
+  memory/               # experimental fact-extraction pipeline
+    models.py           # Pydantic models
+    extract.py          # LLM extraction
+    verify.py           # deterministic quote verification
+    factstore.py        # SQLite fact table
+    store.py            # JSONL event log
+    clean.py            # normalize/dedup input conversations
+    llm.py              # Ollama-compatible client with response caching
+tests/
 ```
 
-The system reads the session_id from the .jsonl sidecar. If that ID is already present in the output folder, the session is skipped. To force a refresh of a specific session, delete its .md and .jsonl pair and run the exporter again.
+`.env` is git-ignored. Tests use tmp dirs.

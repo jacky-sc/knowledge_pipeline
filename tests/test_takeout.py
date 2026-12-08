@@ -4,7 +4,7 @@ import shutil
 import json
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
-from src.takeout_exporter import TakeoutExporter, extract_prompt_response
+from knowledge_pipeline.sources.takeout import TakeoutExporter, extract_prompt_response
 
 class TestTakeoutExporter(unittest.TestCase):
     def setUp(self):
@@ -63,6 +63,20 @@ class TestTakeoutExporter(unittest.TestCase):
         prompt, resp = extract_prompt_response(html_only_resp)
         self.assertIsNone(prompt)
         self.assertEqual(resp, "Just a response")
+
+    def test_no_duplicate_files_when_session_grows(self):
+        turns = [
+            ("2023-01-01T10:00:00Z", "Your prompt: Hi! Search's response: Hello!"),
+        ]
+        self.create_takeout_file(turns)
+        self.exporter.run(full_mode=False)
+        self.assertEqual(len(list(self.output_dir.glob("*.md"))), 1)
+
+        turns.append(("2023-01-01T10:05:00Z", "Your prompt: Again? Search's response: Yes!"))
+        self.create_takeout_file(turns)
+        self.exporter.run(full_mode=False)
+        self.assertEqual(len(list(self.output_dir.glob("*.md"))), 1)
+        self.assertEqual(len(list((self.output_dir / "meta").glob("*.jsonl"))), 1)
 
     def test_incremental_growth(self):
         # 1. Initial run

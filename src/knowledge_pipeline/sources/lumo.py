@@ -1,9 +1,15 @@
 import json
-import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
-from utils import slugify, normalize_text, extract_code_blocks, atomic_write, collect_existing_session_ids, unique_basename
+from ..canonical import sidecar_index, unique_basename
+from ..shared import (
+    slugify,
+    normalize_text,
+    extract_code_blocks,
+    atomic_write,
+    yaml_quote,
+)
 
 class LumoExporter:
     def __init__(self, input_dir: Path, output_dir: Path):
@@ -14,9 +20,7 @@ class LumoExporter:
         self.meta_dir.mkdir(parents=True, exist_ok=True)
 
     def run(self, full_mode: bool = False) -> tuple[int, int]:
-        existing_ids = set()
-        if not full_mode:
-            existing_ids = collect_existing_session_ids(self.meta_dir)
+        sidecars = sidecar_index(self.meta_dir)
         processed = 0
         skipped = 0
         for path in sorted(self.input_dir.glob("*.json")):
@@ -25,7 +29,9 @@ class LumoExporter:
             session_id = data.get("id") or data.get("conversation_id")
             if not session_id:
                 continue
-            if not full_mode and session_id in existing_ids:
+            session_id = str(session_id)
+            existing = sidecars.get(session_id)
+            if not full_mode and existing:
                 skipped += 1
                 continue
             messages = self._extract_messages(data)
@@ -34,7 +40,7 @@ class LumoExporter:
             title = data.get("title") or self._derive_title(messages)
             date_prefix = self._derive_date(data, messages)
             slug = slugify(title)
-            basename = unique_basename(self.output_dir, date_prefix, slug)
+            basename = existing or unique_basename(self.output_dir, date_prefix, slug)
             md_path = self.output_dir / f"{basename}.md"
             jsonl_path = self.meta_dir / f"{basename}.jsonl"
             md_lines = self._build_markdown(data, title, messages)
@@ -94,10 +100,11 @@ class LumoExporter:
     def _build_markdown(self, data: dict, title: str, messages: list[dict]) -> list[str]:
         create_time = data.get("create_time")
         update_time = data.get("update_time")
+        session_id = data.get("id") or data.get("conversation_id")
         lines = [
             "---",
-            f"title: {title[:60]}",
-            f"id: {data.get('id') or data.get('conversation_id')}",
+            f"title: {yaml_quote(title[:60])}",
+            f"id: {yaml_quote(str(session_id))}",
             "source: lumo",
             f"created: {self._ts_iso(create_time) if create_time else 'null'}",
             f"ended: {self._ts_iso(update_time) if update_time else 'null'}",
@@ -168,7 +175,7 @@ class LumoExporter:
 
 def main():
     import argparse
-    import config
+    from .. import config
     parser = argparse.ArgumentParser(description="Lumo JSON -> canonical archive exporter")
     parser.add_argument("--full", action="store_true", help="Force backfill all sessions")
     parser.add_argument("--in", dest="input_dir", type=Path, default=config.LUMO["in_dir"], help="Directory containing Lumo JSON exports")

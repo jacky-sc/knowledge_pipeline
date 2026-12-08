@@ -3,7 +3,14 @@ import tempfile
 import shutil
 import json
 from pathlib import Path
-from src.utils import slugify, normalize_text, extract_code_blocks, atomic_write
+from knowledge_pipeline.shared import (
+    slugify,
+    normalize_text,
+    extract_code_blocks,
+    atomic_write,
+    yaml_quote,
+)
+from knowledge_pipeline.canonical import sidecar_index
 
 class TestUtils(unittest.TestCase):
     def test_slugify(self):
@@ -11,7 +18,7 @@ class TestUtils(unittest.TestCase):
         self.assertEqual(slugify("Hello   World"), "hello-world")
         self.assertEqual(slugify(""), "untitled")
         self.assertEqual(slugify("Special @#$ Characters"), "special-characters")
-        self.assertEqual(slugify("This is a very long title that should be truncated eventually"), "this-is-a-very-long-title-that-should-be-truncated-eventu")
+        self.assertEqual(slugify("This is a very long title that should be truncated eventually"), "this-is-a-very-long-title-that-should-be-truncated-eventuall")
 
     def test_normalize_text(self):
         self.assertEqual(normalize_text("  Hello  \n\n\n  World  "), "Hello\n\nWorld")
@@ -27,6 +34,24 @@ class TestUtils(unittest.TestCase):
         self.assertEqual(blocks[0]['content'], "\nprint('hi')\n")
         self.assertEqual(blocks[1]['lang'], None)
         self.assertEqual(blocks[1]['content'], "\nplain text\n")
+
+    def test_yaml_quote(self):
+        self.assertEqual(yaml_quote("plain title"), '"plain title"')
+        self.assertEqual(yaml_quote('has: colon'), '"has: colon"')
+        import json as _json
+        self.assertEqual(yaml_quote('quote "inside"'), _json.dumps('quote "inside"'))
+        self.assertEqual(yaml_quote("multi\nline"), '"multi\\nline"')
+
+    def test_sidecar_index(self):
+        import json
+        with tempfile.TemporaryDirectory() as tmpdir:
+            meta = Path(tmpdir) / "meta"
+            meta.mkdir()
+            (meta / "20230101_a.jsonl").write_text(json.dumps({"session_id": "s1", "i": 0}) + "\n")
+            (meta / "20230102_b.jsonl").write_text(json.dumps({"session_id": "s2"}) + "\n" + json.dumps({"session_id": "s2"}) + "\n")
+            (meta / "broken.jsonl").write_text("not json\n")
+            index = sidecar_index(meta)
+            self.assertEqual(index, {"s1": "20230101_a", "s2": "20230102_b"})
 
     def test_atomic_write(self):
         with tempfile.TemporaryDirectory() as tmpdir:
