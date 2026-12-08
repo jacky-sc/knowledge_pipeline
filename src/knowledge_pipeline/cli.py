@@ -16,9 +16,9 @@ def main() -> None:
     parser.add_argument(
         "source",
         nargs="?",
-        choices=["hermes", "lumo", "cline", "takeout", "all"],
+        choices=["hermes", "lumo", "cline", "takeout", "brain", "all"],
         default="all",
-        help="Source to export (default: all)"
+        help="Source to export (default: all). 'brain' extracts facts from the canonical archive."
     )
 
     parser.add_argument("--full", action="store_true", help="Force full backfill for all active exporters")
@@ -26,6 +26,8 @@ def main() -> None:
     parser.add_argument("--db", type=Path, help="Override DB path for Hermes")
     parser.add_argument("--in", dest="input_dir", type=Path, help="Override input directory")
     parser.add_argument("--gap", type=float, help="Override gap minutes for Takeout")
+    parser.add_argument("--model", default="mimo-v2.6-pro", help="Model for the brain fact extractor")
+    parser.add_argument("--limit", type=int, help="Max conversations to extract (brain only)")
 
     args = parser.parse_args()
 
@@ -55,6 +57,29 @@ def main() -> None:
                 gap = args.gap if args.gap is not None else config.TAKEOUT["gap_minutes"]
                 exporter = TakeoutExporter(input_path=inp, output_dir=out, gap_minutes=gap)
                 processed, skipped = exporter.run(full_mode=args.full)
+            elif source == "brain":
+                from .memory.ingest import load_conversations
+                from .memory.runner import run_brain
+                from .memory.llm import LLMClient
+                from .memory.factstore import FactStore
+                from .memory.store import EventStore
+
+                root = args.input_dir or config.CANONICAL_ROOT
+                client = LLMClient()
+                fact_store = FactStore()
+                event_store = EventStore()
+                try:
+                    processed, skipped = run_brain(
+                        load_conversations(root=root),
+                        client=client,
+                        fact_store=fact_store,
+                        event_store=event_store,
+                        model=args.model,
+                        limit=args.limit,
+                    )
+                finally:
+                    fact_store.close()
+                    client.close()
             else:
                 print(f"Unsupported source: {source}")
                 continue
