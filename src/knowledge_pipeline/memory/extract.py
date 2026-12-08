@@ -74,7 +74,7 @@ def _build_facts(
     """Validate raw LLM output and map it to Fact objects.
 
     Any quote with a message_id that does not exist in the conversation is
-    still emitted; the deterministic verifier will mark it UNSUPPORTED.
+    still emitted; the deterministic verifier will mark it QUOTE_NOT_FOUND.
     """
     valid_ids = {m.id for m in conv.messages}
 

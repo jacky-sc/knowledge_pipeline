@@ -42,7 +42,7 @@ def test_pipeline_zero_token(tmp_path):
     assert [f.id for f in run.facts] == [f.id for f in run2.facts]
 
     verified = verify_quotes(run.facts, conv)
-    assert verified[0].verdict == "SUPPORTED"
+    assert verified[0].verdict == "QUOTE_FOUND"
 
     store.emit("extraction_complete", {
         "conversation_id": conv.id,
@@ -50,7 +50,7 @@ def test_pipeline_zero_token(tmp_path):
     })
     assert conv.id in store.get_done_conversation_ids()
 
-def test_verify_quotes_marks_hallucination_unsupported():
+def test_verify_quotes_marks_hallucinated_quote():
     conv = normalize_conversation(RAW_CONV)
     from knowledge_pipeline.memory.models import Fact, Quote
     bad = Fact(
@@ -63,7 +63,7 @@ def test_verify_quotes_marks_hallucination_unsupported():
         prompt_hash="abc",
     )
     [verified] = verify_quotes([bad], conv)
-    assert verified.verdict == "UNSUPPORTED"
+    assert verified.verdict == "QUOTE_NOT_FOUND"
 
 
 def test_extract_facts_structured_input(tmp_path):
@@ -81,7 +81,7 @@ def test_extract_facts_structured_input(tmp_path):
     [fact] = run.facts
     assert fact.quote.message_id == "alpha"
     assert fact.quote.text in conv.messages[0].content
-    assert verify_quotes([fact], conv)[0].verdict == "SUPPORTED"
+    assert verify_quotes([fact], conv)[0].verdict == "QUOTE_FOUND"
 
 
 def test_extract_facts_rejects_invalid_json(tmp_path):
@@ -114,4 +114,4 @@ def test_extract_facts_accepts_json_fences(tmp_path):
     run = extract_facts(conv, FencedClient())  # type: ignore[arg-type]
     [fact] = run.facts
     assert fact.text == "ok"
-    assert verify_quotes([fact], conv)[0].verdict == "SUPPORTED"
+    assert verify_quotes([fact], conv)[0].verdict == "QUOTE_FOUND"

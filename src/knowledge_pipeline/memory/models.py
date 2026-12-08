@@ -40,7 +40,7 @@ class Fact(BaseModel):
     timestamp: datetime = Field(default_factory=_utcnow)
 
 class VerifiedFact(Fact):
-    verdict: str  # SUPPORTED, UNSUPPORTED
+    verdict: str  # QUOTE_FOUND | QUOTE_NOT_FOUND (provenance only, not accuracy)
     verification_method: str  # deterministic
     verification_timestamp: datetime = Field(default_factory=_utcnow)
 
